@@ -1,0 +1,25 @@
+# secrets and machine-specific files
+.env
+deploy/data/
+local.properties
+*.keystore
+*.jks
+
+# build outputs and installers (installers go to GitHub Releases, not git)
+*.exe
+*.apk
+*.blockmap
+desktop/node_modules/
+desktop/dist/
+desktop/release/
+desktop/shots/
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original mark: five rounded equalizer bars -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFF8A3D" android:pathData="M33,48a3,3 0,0 1,6 0v12a3,3 0,0 1,-6 0z" />
+    <path android:fillColor="#FFFF8A3D" android:pathData="M43,40a3,3 0,0 1,6 0v28a3,3 0,0 1,-6 0z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M51,33a3,3 0,0 1,6 0v42a3,3 0,0 1,-6 0z" />
+    <path android:fillColor="#FFFF8A3D" android:pathData="M59,42a3,3 0,0 1,6 0v24a3,3 0,0 1,-6 0z" />
+    <path android:fillColor="#FFFF8A3D" android:pathData="M69,50a3,3 0,0 1,6 0v8a3,3 0,0 1,-6 0z" />
+</vector>

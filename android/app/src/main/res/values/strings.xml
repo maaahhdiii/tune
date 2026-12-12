@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Tune</string>
+    <string name="widget_description">Now playing, with play and skip buttons</string>
+</resources>

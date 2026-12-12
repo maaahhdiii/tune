@@ -1,0 +1,48 @@
+{
+	# Admin API only inside the container (used by the healthcheck).
+	admin localhost:2019
+}
+
+# Certificate is obtained automatically from tailscaled for *.ts.net names.
+{$TS_HOSTNAME} {
+	# Only Tailscale can issue certs for private *.ts.net names (no Let's Encrypt fallback).
+	tls {
+		get_certificate tailscale
+	}
+
+	encode zstd gzip
+
+	# sync-api: dashboard, Spotify OAuth callback, app API (all authenticated, see sync-api/app/auth.py)
+	redir /sync /sync/
+	handle_path /sync/* {
+		reverse_proxy sync-api:8000
+	}
+
+	handle {
+		reverse_proxy navidrome:4533
+	}
+
+	# Access log without credentials: Subsonic clients put the token (t), salt (s) and sometimes the
+	# password (p) in the query string; API keys and cookies are dropped too.
+	log {
+		output stdout
+		format filter {
+			wrap console
+			fields {
+				request>uri query {
+					replace t REDACTED
+					replace s REDACTED
+					replace p REDACTED
+					replace apikey REDACTED
+					replace token REDACTED
+					replace code REDACTED
+					replace state REDACTED
+				}
+				request>headers>Authorization delete
+				request>headers>Cookie delete
+				request>headers>X-Api-Key delete
+				resp_headers>Set-Cookie delete
+			}
+		}
+	}
+}

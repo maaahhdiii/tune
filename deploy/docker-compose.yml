@@ -1,0 +1,215 @@
+# navidrome + postgres + caddy + sync-api (+ slskd, profile "soulseek"; + stems-worker, profile "stems").
+# Music comes from sync-api's downloads: Soulseek (slskd), then YouTube (yt-dlp + FFmpeg in the sync-api image).
+
+name: music
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  navidrome:
+    image: deluan/navidrome:latest
+    container_name: navidrome
+    restart: unless-stopped
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+      ND_MUSICFOLDER: /music
+      ND_DATAFOLDER: /data
+      ND_SCANSCHEDULE: ${ND_SCANSCHEDULE:-1h}
+      ND_LOGLEVEL: ${ND_LOGLEVEL:-info}
+      ND_SESSIONTIMEOUT: 168h
+      ND_BASEURL: ""
+      ND_ENABLETRANSCODINGCONFIG: "true"
+      ND_DEFAULTREPORTREALPATH: "false"
+      ND_ENABLEINSIGHTSCOLLECTOR: "false"
+      ND_ENABLESHARING: "true"
+      ND_LASTFM_ENABLED: ${ND_LASTFM_ENABLED:-false}
+      # Watch /music and rescan a few seconds after a download is saved (Navidrome 0.55+).
+      # The hourly ND_SCANSCHEDULE stays as a fallback.
+      ND_SCANNER_WATCHERWAIT: ${ND_SCANNER_WATCHERWAIT:-10s}
+    volumes:
+      - ./data/navidrome:/data
+      - /srv/music:/music:ro
+    expose:
+      - "4533"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:4533/ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    deploy:
+      resources:
+        limits: { cpus: "1.0", memory: 384M }
+    logging: *logging
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *logging
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: caddy
+    restart: unless-stopped
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:?set TS_HOSTNAME in .env}
+    ports:
+      - "443:443"
+      - "80:80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy/data:/data
+      - ./data/caddy/config:/config
+      # Lets Caddy fetch the *.ts.net HTTPS certificate from tailscaled
+      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock
+    depends_on:
+      navidrome:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/config/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits: { cpus: "0.25", memory: 96M }
+    logging: *logging
+
+  # Milestone 2: Spotify library import (information only, no audio)
+  sync-api:
+    build: ${SERVICES_DIR:-../services}/sync-api
+    image: music/sync-api:latest
+    container_name: sync-api
+    restart: unless-stopped
+    environment:
+      TZ: ${TZ}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      SPOTIFY_CLIENT_ID: ${SPOTIFY_CLIENT_ID:?set SPOTIFY_CLIENT_ID in .env}
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY:?set TOKEN_ENCRYPTION_KEY in .env}
+      PUBLIC_URL: https://${TS_HOSTNAME}
+      BASE_PATH: /sync
+      SYNC_INTERVAL_HOURS: ${SYNC_INTERVAL_HOURS:-6}
+      NAVIDROME_URL: http://navidrome:4533
+      # Non-admin Navidrome account used only to read the library for matching (created by setup).
+      NAVIDROME_USER: ${NAVIDROME_USER:-}
+      NAVIDROME_PASSWORD: ${NAVIDROME_PASSWORD:-}
+      # Downloads (songs.py): Soulseek through slskd (empty = off), then YouTube (yt-dlp + FFmpeg).
+      # Files are saved, tagged, under /srv/music/Tune; Soulseek downloads arrive in /srv/music-inbox/soulseek.
+      SLSKD_URL: ${SLSKD_URL:-}
+      SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+    volumes:
+      # Both folders must exist on the LXC, owned by ${PUID}, before the first start (deploy/README.md).
+      - /srv/music/Tune:/music/Tune
+      - /srv/music-inbox/soulseek:/soulseek
+      # the instrument mixer's stems (made by stems-worker; served and deleted from here)
+      - /srv/music/.stems:/stems
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        # yt-dlp and an FFmpeg transcode run inside this container, one song at a time
+        limits: { cpus: "0.5", memory: 320M }
+    logging: *logging
+
+  # Soulseek client for the per-song sources. Off unless COMPOSE_PROFILES includes "soulseek" and the
+  # Soulseek account is set (SLSKD_SLSK_USERNAME / _PASSWORD; a new name is registered on first login).
+  # Its web API is reachable only on the stack's internal network (no published web port), which is
+  # why web auth is off; only the Soulseek peer port is published. Shares the library read-only:
+  # Soulseek users who share nothing are often refused.
+  slskd:
+    image: slskd/slskd:latest
+    container_name: slskd
+    restart: unless-stopped
+    profiles: ["soulseek"]
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+      SLSKD_SLSK_USERNAME: ${SLSKD_SLSK_USERNAME:-}
+      SLSKD_SLSK_PASSWORD: ${SLSKD_SLSK_PASSWORD:-}
+      SLSKD_SLSK_LISTEN_PORT: ${SLSKD_LISTEN_PORT:-50300}
+      SLSKD_NO_AUTH: "true"
+      SLSKD_REMOTE_CONFIGURATION: "false"
+      SLSKD_HTTP_PORT: "5030"
+      SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_INCOMPLETE_DIR: /downloads/.incomplete
+      SLSKD_SHARED_DIR: /music
+      SLSKD_UMASK: "002"
+    volumes:
+      - ${SLSKD_CONFIG_DIR:-./data/slskd}:/app
+      - /srv/music-inbox/soulseek:/downloads
+      - /srv/music:/music:ro
+    expose:
+      - "5030"
+    ports:
+      - "${SLSKD_LISTEN_PORT:-50300}:${SLSKD_LISTEN_PORT:-50300}"
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 256M }
+    logging: *logging
+
+  # Instrument separation for the mixer (services/stems-worker): splits a song into vocals, drums, bass,
+  # guitar, piano and other with htdemucs_6s on the CPU (ONNX Runtime; no GPU, no cloud). One song at a
+  # time, at the lowest priority. Its own memory cap with no swap, and first in line for the OOM killer:
+  # a split can fail, nothing else can. It also waits while the whole host is short of memory (see
+  # STEMS_NEED_MB / STEMS_HOST_RESERVE_MB). Off unless COMPOSE_PROFILES includes "stems"; and it does
+  # nothing until an admin switches "Instrument separation" on in the app.
+  stems-worker:
+    build: ${SERVICES_DIR:-../services}/stems-worker
+    image: music/stems-worker:latest
+    container_name: stems-worker
+    restart: unless-stopped
+    profiles: ["stems"]
+    user: "${PUID}:${PGID}"
+    environment:
+      TZ: ${TZ}
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      NAVIDROME_URL: http://navidrome:4533
+      NAVIDROME_USER: ${NAVIDROME_USER:-}
+      NAVIDROME_PASSWORD: ${NAVIDROME_PASSWORD:-}
+      STEMS_THREADS: ${STEMS_THREADS:-2}
+      STEMS_METHOD: ${STEMS_METHOD:-dsp}
+      STEMS_NEED_MB: ${STEMS_NEED_MB:-600}
+      STEMS_HOST_RESERVE_MB: ${STEMS_HOST_RESERVE_MB:-400}
+    volumes:
+      - /srv/music/.stems:/stems
+    depends_on:
+      postgres:
+        condition: service_healthy
+    oom_score_adj: 1000
+    memswap_limit: 1280M
+    deploy:
+      resources:
+        limits: { cpus: "1.5", memory: 1280M }
+    logging: *logging

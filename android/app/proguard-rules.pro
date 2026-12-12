@@ -1,0 +1,4 @@
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+-keep class app.tune.music.data.api.** { *; }
+-keepclassmembers class app.tune.music.data.api.** { *** Companion; }
+-dontwarn org.slf4j.**

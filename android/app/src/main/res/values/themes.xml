@@ -1,0 +1,11 @@
+<resources>
+    <color name="tune_bg">#FF0E0E12</color>
+    <color name="tune_accent">#FFFF8A3D</color>
+
+    <style name="Theme.Tune" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tune_bg</item>
+        <item name="android:colorAccent">@color/tune_accent</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
