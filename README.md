@@ -131,3 +131,8 @@ Everything runs in Docker inside one LXC container on a Proxmox server, reachabl
 [LRCLIB](https://lrclib.net) · [Demucs](https://github.com/facebookresearch/demucs) (htdemucs_6s, MIT) ·
 separation methods by FitzGerald (median-filter harmonic/percussive separation, 2010) and Rafii & Pardo (REPET-SIM, 2012).
 Tune is not affiliated with Spotify; it uses only Spotify's public Web API.
+
+## License
+
+The code is under the [MIT License](LICENSE). The screenshots show album and playlist artwork that belongs to
+its owners; it is not covered by this license.
